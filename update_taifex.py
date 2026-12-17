@@ -102,10 +102,89 @@ def to_int(value):
         return 0
 
 
+def trunc10(thousands):
+    """千元 -> 萬元, 無條件捨去小數 (和大富資訊一致: 622149千元 -> 62214萬元)"""
+    try:
+        v = int(str(thousands).replace(",", "").strip())
+    except Exception:
+        return 0
+    return int(v / 10) if v >= 0 else -int(-v / 10)
+
+
+def fetch_oi_csv(url, s_str, e_str):
+    """抓一個 TAIFEX 選擇權 CSV, 期交所偶爾會回應很慢或截斷, 失敗重試 3 次"""
+    for attempt in range(3):
+        try:
+            res = requests.post(
+                url,
+                data={"queryStartDate": s_str, "queryEndDate": e_str, "commodityId": "TXO"},
+                timeout=60,
+            )
+            text = res.content.decode("ms950", errors="ignore")
+            lines = text.strip().splitlines()
+            if len(lines) > 1 and "," in text:
+                return lines
+            print(f"[TAIFEX OI] 回應為空, 重試 {attempt + 1}/3: {url}")
+        except Exception as e:
+            print(f"[TAIFEX OI] 錯誤, 重試 {attempt + 1}/3: {url} {e}")
+        time.sleep(2)
+    return []
+
+
+def fetch_oi(start_date, end_date):
+    """外資台指選擇權 OI (TAIFEX optContractsDateDown / callsAndPutsDateDown, TXO)
+    回傳 {date: {"call": CALL OI 差額(萬元), "put": PUT OI 差額(萬元), "opt_net": 選擇權淨口數}}"""
+    oi = {}
+    cursor = datetime.strptime(start_date, "%Y/%m/%d")
+    end_dt = datetime.strptime(end_date, "%Y/%m/%d")
+
+    while cursor <= end_dt:
+        chunk_end = min(cursor + timedelta(days=28), end_dt)
+        s_str = cursor.strftime("%Y/%m/%d")
+        e_str = chunk_end.strftime("%Y/%m/%d")
+        print(f"[TAIFEX OI] 抓取區間: {s_str} ~ {e_str}")
+
+        for url, key in [
+            ("https://www.taifex.com.tw/cht/3/optContractsDateDown", "opt"),
+            ("https://www.taifex.com.tw/cht/3/callsAndPutsDateDown", "cp"),
+        ]:
+            lines = fetch_oi_csv(url, s_str, e_str)
+            if not lines:
+                continue
+            header = [h.strip() for h in lines[0].split(",")]
+            for line in lines[1:]:
+                vals = [v.strip() for v in line.split(",")]
+                if len(vals) != len(header):
+                    continue
+                r = dict(zip(header, vals))
+                if r.get("商品名稱", "").strip() != "臺指選擇權":
+                    continue
+                if r.get("身份別", "").strip() != "外資及陸資":
+                    continue
+                date = r.get("日期", "").strip()
+                if not date:
+                    continue
+                row = oi.setdefault(date, {})
+                if key == "opt":
+                    row["opt_net"] = to_int(r.get("多空未平倉口數淨額", 0))
+                else:
+                    amt = trunc10(r.get("未平倉契約金額買賣淨額(千元)", 0))
+                    if r.get("買賣權別", "").strip() == "CALL":
+                        row["call"] = amt
+                    elif r.get("買賣權別", "").strip() == "PUT":
+                        row["put"] = amt
+
+        cursor = chunk_end + timedelta(days=1)
+        time.sleep(1)
+
+    return {d: v for d, v in oi.items() if "call" in v and "put" in v and "opt_net" in v}
+
+
 def process_data(start_date, end_date):
     large_raw = fetch_large_trader(start_date, end_date)
     inst_tx_raw = fetch_inst("TX", start_date, end_date)
     inst_mtx_raw = fetch_inst("MTX", start_date, end_date)
+    oi_raw = fetch_oi(start_date, end_date)
 
     daily_data = {}
 
@@ -161,6 +240,11 @@ def process_data(start_date, end_date):
             if "near" not in daily_data[date] or month < daily_data[date].get("_near_month", "999999"):
                 daily_data[date]["near"] = payload
                 daily_data[date]["_near_month"] = month
+
+    for date, v in oi_raw.items():
+        if date not in daily_data:
+            daily_data[date] = {"date": date}
+        daily_data[date]["oi"] = v
 
     for date in daily_data:
         daily_data[date].pop("_near_month", None)
@@ -262,6 +346,8 @@ def main():
 
     data_dict = {d["date"]: d for d in old_data}
     for d in new_data:
+        if "oi" not in d and d["date"] in data_dict and "oi" in data_dict[d["date"]]:
+            d["oi"] = data_dict[d["date"]]["oi"]
         data_dict[d["date"]] = d
 
     final_data = sorted(

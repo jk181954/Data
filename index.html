@@ -37,6 +37,7 @@
     /* sync group label */
     .sync-badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-family:var(--mono);font-weight:700;color:var(--blue);background:rgba(79,140,255,.12);border:1px solid rgba(79,140,255,.25);border-radius:4px;padding:2px 6px;margin-left:8px;vertical-align:middle}
     .chartbox.is-zoomed{border-color:rgba(79,140,255,.4)}
+    .chartbox.wide{grid-column:1 / -1}
     @media (max-width:900px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.chart-grid-2{grid-template-columns:1fr}}
     @media (max-width:600px){header{flex-direction:column;align-items:flex-start}.header-right{width:100%;margin-top:8px}.symbol-group{width:100%;display:flex}.s-tab{flex:1;text-align:center;padding:8px 4px;font-size:12px}}
     @media (max-width:480px){.cval{font-size:24px}.tab{font-size:12px;padding:7px 8px}.canvas-wrap{height:280px}.link-btn{width:100%}}
@@ -55,6 +56,7 @@
         <button class="s-tab on" data-view="inst" onclick="switchMainView('inst')">法人</button>
         <button class="s-tab" data-view="near" onclick="switchMainView('near')">近月前5/10大</button>
         <button class="s-tab" data-view="allm" onclick="switchMainView('allm')">全月前5/10大</button>
+        <button class="s-tab" data-view="oi" onclick="switchMainView('oi')">選擇權 OI</button>
       </div>
     </div>
   </header>
@@ -254,13 +256,19 @@ function updateScreen(){
   let parsed;
   if(currentView==='inst'){const k=instSymbol==='TX'?'inst_tx':'inst_mtx';parsed=allData.filter(d=>d[k]).map(d=>({date:d.date,l:d[k].long||0,s:d[k].short||0,n:d[k].net||0}))}
   else if(currentView==='near'){parsed=allData.filter(d=>d.near).map(d=>({date:d.date,top5l:d.near.top5_l||0,top5s:d.near.top5_s||0,top5n:d.near.top5_net||0,top10l:d.near.top10_l||0,top10s:d.near.top10_s||0,top10n:d.near.top10_net||0}))}
+  else if(currentView==='oi'){parsed=allData.filter(d=>d.oi).map(d=>({date:d.date,call:d.oi.call||0,put:d.oi.put||0,opt_net:d.oi.opt_net||0}))}
   else{parsed=allData.filter(d=>d.allm).map(d=>({date:d.date,top5l:d.allm.top5_l||0,top5s:d.allm.top5_s||0,top5n:d.allm.top5_net||0,top10l:d.allm.top10_l||0,top10s:d.allm.top10_s||0,top10n:d.allm.top10_net||0}))}
   if(!parsed.length){showStatus('目前沒有可顯示資料，請確認 taifex_data.js');return}
   let sliced=parsed;
   if(activeR!=='all'){const cut=new Date();cut.setMonth(cut.getMonth()-activeR);sliced=parsed.filter(d=>{const dt=parseDateSafe(d.date);return dt&&dt>=cut})}
   if(!sliced.length)sliced=parsed.slice(0,250);
   const latest=sliced[0];const rangeText=getRangeText(sliced);
-  if(currentView==='inst'){
+  if(currentView==='oi'){
+    setCard(1,'CALL OI 差額（萬元）',latest.call,latest.date,latest.call>=0?'bull':'bear');
+    setCard(2,'PUT OI 差額（萬元）',latest.put,latest.date,latest.put>=0?'bull':'bear');
+    setCard(3,'選擇權淨口數（口）',latest.opt_net,latest.date,latest.opt_net>=0?'bull':'bear');
+    setCard(4,'CALL+PUT 合計（萬元）',latest.call+latest.put,latest.date,(latest.call+latest.put)>=0?'bull':'bear')
+  }else if(currentView==='inst'){
     setCard(1,'淨口數',latest.n,latest.date,latest.n>=0?'bull':'bear');
     setCard(2,'正值天數',sliced.filter(x=>x.n>=0).length,'區間統計','bull');
     setCard(3,'多單口數',latest.l,'最新資料','gray');
@@ -275,7 +283,20 @@ function updateScreen(){
   destroyAllCharts();
   const labels=sliced.map(d=>d.date);
 
-  if(currentView==='inst'){
+  if(currentView==='oi'){
+    // 三張圖同一組 groupId = 'oi'，同步縮放；日期左到右為最新到最舊
+    const asc=sliced.slice();
+    const labelsAsc=asc.map(d=>d.date);
+    container.innerHTML=`<div class="chart-grid-2">
+      ${chartBoxHTML('oi-call','CALL 外資 OI 買賣方差額（萬元）',rangeText,'正值','負值',true)}
+      ${chartBoxHTML('oi-put','PUT 外資 OI 買賣方差額（萬元）',rangeText,'正值','負值',true)}
+      ${chartBoxHTML('oi-net','外資台指選擇權未平倉淨額（口）',rangeText,'正值','負值',true)}
+    </div>`;
+    document.getElementById('box-oi-net').classList.add('wide');
+    buildNetChart('canvas-oi-call',labelsAsc,asc.map(d=>d.call),'oi');
+    buildNetChart('canvas-oi-put',labelsAsc,asc.map(d=>d.put),'oi');
+    buildNetChart('canvas-oi-net',labelsAsc,asc.map(d=>d.opt_net),'oi')
+  }else if(currentView==='inst'){
     // 同一組 groupId = 'inst'，兩張圖同步
     container.innerHTML=`<div class="chart-grid-2">
       ${chartBoxHTML('inst-net',`${instSymbol} 淨口數`,rangeText,'正值','負值',true)}
