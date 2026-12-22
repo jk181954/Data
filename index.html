@@ -264,9 +264,12 @@ function updateScreen(){
   if(!sliced.length)sliced=parsed.slice(0,250);
   const latest=sliced[0];const rangeText=getRangeText(sliced);
   if(currentView==='oi'){
-    setCard(1,'CALL OI 差額（萬元）',latest.call,latest.date,latest.call>=0?'bull':'bear');
-    setCard(2,'PUT OI 差額（萬元）',latest.put,latest.date,latest.put>=0?'bull':'bear');
-    setCard(3,'選擇權淨口數（口）',latest.opt_net,latest.date,latest.opt_net>=0?'bull':'bear');
+    // 昨日變化：最新減前一個交易日（parsed 為新到舊）；前一日缺失時只顯示日期
+    const _prev=parsed[1];
+    const subDelta=(val,prevVal,unit)=>{if(!_prev||prevVal==null)return latest.date;const v=val-prevVal;return `${latest.date} · 較前一日 ${(v>0?'+':'')}${v.toLocaleString()} ${unit}`};
+    setCard(1,'CALL OI 差額（萬元）',latest.call,subDelta(latest.call,_prev.call,'萬元'),latest.call>=0?'bull':'bear');
+    setCard(2,'PUT OI 差額（萬元）',latest.put,subDelta(latest.put,_prev.put,'萬元'),latest.put>=0?'bull':'bear');
+    setCard(3,'選擇權淨口數（口）',latest.opt_net,subDelta(latest.opt_net,_prev.opt_net,'口'),latest.opt_net>=0?'bull':'bear');
     setCard(4,'CALL+PUT 合計（萬元）',latest.call+latest.put,latest.date,(latest.call+latest.put)>=0?'bull':'bear')
   }else if(currentView==='inst'){
     setCard(1,'淨口數',latest.n,latest.date,latest.n>=0?'bull':'bear');
